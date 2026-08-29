@@ -168,20 +168,84 @@ jobs:
   # =========================================================================
   # 4. Gate job — all platforms must pass
   # =========================================================================
+  windows-mingw:
+    name: "Windows / MinGW64"
+    runs-on: windows-latest
+
+    defaults:
+      run:
+        shell: msys2 {0}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup MSYS2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: >-
+            base-devel
+            mingw-w64-x86_64-toolchain
+            make
+
+      - name: Build and test
+        working-directory: ex
+        run: |
+          echo "=== Platform ==="
+          uname -a
+          g++ --version
+          echo ""
+          make clean
+          make test -j$(nproc)
+        timeout-minutes: 5
+
+  windows-msvc:
+    name: "Windows / MSVC"
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Build and test
+        working-directory: ex
+        run: |
+          cl /std:c++17 /EHsc /W4 /I.. hex_test.cpp
+          .\hex_test.exe
+
+          cl /std:c++17 /EHsc /W4 /I.. zerocopy_test.cpp
+          .\zerocopy_test.exe
+
+          cl /std:c++17 /EHsc /W4 /I.. timer_test.cpp
+          .\timer_test.exe
+
+          cl /std:c++17 /EHsc /W4 /I.. file_change_monitor_test.cpp ws2_32.lib
+          .\file_change_monitor_test.exe
+        timeout-minutes: 5
+
   all-pass:
     name: "All CI checks passed"
-    needs: [linux, macos, freebsd]
+    needs: [linux, macos, freebsd, windows-mingw, windows-msvc]
     runs-on: ubuntu-latest
     if: always()
     steps:
       - name: Check results
         run: |
-          echo "linux:   ${{ needs.linux.result }}"
-          echo "macos:   ${{ needs.macos.result }}"
-          echo "freebsd: ${{ needs.freebsd.result }}"
-          if [[ "${{ needs.linux.result }}"   != "success" ]] || \
-             [[ "${{ needs.macos.result }}"   != "success" ]] || \
-             [[ "${{ needs.freebsd.result }}" != "success" ]]; then
+          echo "linux:         ${{ needs.linux.result }}"
+          echo "macos:         ${{ needs.macos.result }}"
+          echo "freebsd:       ${{ needs.freebsd.result }}"
+          echo "windows-mingw: ${{ needs['windows-mingw'].result }}"
+          echo "windows-msvc:  ${{ needs['windows-msvc'].result }}"
+          if [[ "${{ needs.linux.result }}"           != "success" ]] || \
+             [[ "${{ needs.macos.result }}"           != "success" ]] || \
+             [[ "${{ needs.freebsd.result }}"         != "success" ]] || \
+             [[ "${{ needs['windows-mingw'].result }}" != "success" ]] || \
+             [[ "${{ needs['windows-msvc'].result }}"  != "success" ]]; then
             echo "One or more jobs failed."
             exit 1
           fi
