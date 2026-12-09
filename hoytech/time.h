@@ -2,6 +2,7 @@
 
 #include <sys/time.h>
 #include <cstdint>
+#include <ctime>
 
 namespace hoytech {
 
