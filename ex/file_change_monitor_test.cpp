@@ -37,8 +37,31 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <thread>
+#ifndef _WIN32
 #include <unistd.h>
 #include <utime.h>
+#else
+#include <io.h>
+#include <sys/utime.h>
+#if defined(_MSC_VER)
+using ssize_t = ptrdiff_t;
+using mode_t = unsigned short;
+#endif
+#define unlink _unlink
+#define chmod _chmod
+#define utime _utime
+#define utimbuf _utimbuf
+#define open _open
+#define read _read
+#define write _write
+#define close _close
+#ifndef O_WRONLY
+#define O_WRONLY _O_WRONLY
+#define O_CREAT _O_CREAT
+#define O_TRUNC _O_TRUNC
+#define O_APPEND _O_APPEND
+#endif
+#endif
 #include <vector>
 
 #include "hoytech/file_change_monitor.h"
@@ -65,10 +88,7 @@ static int g_tests_failed = 0;
 
 /** Sleep for ms milliseconds. */
 static void sleep_ms(int ms) {
-    struct timespec ts;
-    ts.tv_sec  = ms / 1000;
-    ts.tv_nsec = (long)(ms % 1000) * 1'000'000L;
-    nanosleep(&ts, nullptr);
+    std::this_thread::sleep_for(std::chrono::milliseconds(ms));
 }
 
 /** Write content to a file (create/truncate). Returns true on success. */
@@ -95,7 +115,11 @@ static bool append_file(const char *path, const char *content) {
 static bool atomic_replace(const char *dst_path, const char *content) {
     std::string tmp = std::string(dst_path) + ".tmp";
     if (!write_file(tmp.c_str(), content)) return false;
+#ifdef _WIN32
+    return MoveFileExA(tmp.c_str(), dst_path, MOVEFILE_REPLACE_EXISTING) != 0;
+#else
     return rename(tmp.c_str(), dst_path) == 0;
+#endif
 }
 
 /** Remove a file, ignoring errors if already absent. */
@@ -177,7 +201,14 @@ static const int INODE_TIMEOUT_MS = INODE_CHECK_MS + CALLBACK_TIMEOUT_MS;
 
 // Shared tmp path helper
 static std::string tmp_path(const char *test_name) {
+#ifndef _WIN32
     return std::string("/tmp/hoytech_fcm_test_") + test_name + ".txt";
+#else
+    std::error_code ec;
+    auto p = std::filesystem::temp_directory_path(ec);
+    if (ec) p = ".";
+    return (p / ("hoytech_fcm_test_" + std::string(test_name) + ".txt")).string();
+#endif
 }
 
 // 1. Basic write detection
@@ -571,7 +602,7 @@ REGISTER_TEST(large_write_detection) {
     big.back() = '\n';
     int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
     ASSERT(fd >= 0);
-    ssize_t rv = ::write(fd, big.data(), big.size());
+    ssize_t rv = write(fd, big.data(), big.size());
     close(fd);
     ASSERT(rv == static_cast<ssize_t>(big.size()));
 
@@ -602,7 +633,13 @@ REGISTER_XFAIL_TEST(symlink_target_change) {
     FileGuard g2(link.c_str());
 
     write_file(target.c_str(), "original target\n");
+#ifndef _WIN32
     ASSERT(symlink(target.c_str(), link.c_str()) == 0);
+#else
+    std::error_code ec;
+    std::filesystem::create_symlink(target, link, ec);
+    ASSERT(!ec);
+#endif
 
     std::atomic<int> count{0};
     hoytech::file_change_monitor mon(link);
@@ -646,7 +683,13 @@ REGISTER_XFAIL_TEST(hardlink_modification) {
     FileGuard g2(linkpath.c_str());
 
     write_file(path.c_str(), "original\n");
+#ifndef _WIN32
     ASSERT(link(path.c_str(), linkpath.c_str()) == 0);
+#else
+    std::error_code ec;
+    std::filesystem::create_hard_link(path, linkpath, ec);
+    ASSERT(!ec);
+#endif
 
     std::atomic<int> count{0};
     hoytech::file_change_monitor mon(path);
